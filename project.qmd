@@ -1,6 +1,6 @@
 ---
-title: Your Title Here
-author: Your Name Here
+title: Gerrymandering
+author: Kaden Tang
 format: dashboard
 ---
 
@@ -58,16 +58,55 @@ library(tidyverse)
 #| label: part-2
 #| include: false
 # Your code here.
+sov_ge24_srprec <- read_csv("data/state_g24_sov_data_by_g24_srprec.csv")
+head(sov_ge24_srprec)
 
 # Example (delete): save the plot as an object; the Data Cleaning page prints it.
-example_plot <- ggplot(mpg, aes(x = displ, y = hwy)) +
-  geom_point()
+# example_plot <- ggplot(mpg, aes(x = displ, y = hwy)) +
+#   geom_point()
+```
+
+```{r}
+#| label: part-2
+#| include: false
+
+# Small precincts with fewer than ten voters are masked for privacy. Contest specific vote counts are not reported for these precincts. In the csv's, all values other than total vote and party split totals are "asterisked" out. Those fields in the dbfs are integers so they are zeroed out instead.
+
+# filter for rows where TOTVOT < 10
+small_precincts <- sov_ge24_srprec |>
+  filter(TOTVOTE < 10)
+
+# let's filter out these small precincts. there are 7,246 of them and we don't have contest results for them
+sov_ge24_srprec_cleaned <- sov_ge24_srprec |>
+  filter(TOTVOTE >= 10)
+
+# Vote counts in Madera County files posted here do not match the certified vote count. Madera County has not yet provided Statewide Database with legally required data necessary to produce accurate redistricting data. While we work to resolve this situation, we have published partial data for Madera County on this page.
+
+# filter out rows corresponding to Madera County, since accuracy of these values are unclear. madera county is id code 20
+# note that COUNTY id should be chr not dbl, so have to do conversion
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(COUNTY = as.character(COUNTY))
+
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  filter(COUNTY != "20")
+
+# also convert vote counts from chr to doubles
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(across(ASSAIP01:USSREP01, as.double))
+
+# DIST ids should be chars, not doubles
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(across(ADDIST:BEDIST, as.character))
 ```
 
 ```{r}
 #| label: part-3
 #| include: false
 # Your code here.
+
+# When you add up your precincts by district, do your totals agree with those in g24-results-by-district.xlsx? Where they don’t, why not?
+
+# 
 ```
 
 ```{r}
@@ -97,8 +136,11 @@ example_plot <- ggplot(mpg, aes(x = displ, y = hwy)) +
 {{< page-code part-6 >}}
 
 # About the Data {scrolling="true"}
+California's statewide special election in 2025 had citizens vote on Proposition 50, a plan to redraw California district boundaries to favor the Democratic party with the goal of countering redistricting in Texas that favored the Republican party. The new AB 604 congressional maps would be drawn by the state and would stay in effect until 2030, at which point the California Citizens Redistricting Commission, an independent organization, would resume drawing congressional maps. The Secretary of State publishes the Statement of Vote, a document outlining election results and voter registration & participation statistics broken down by county. The Statewide Database is run by the state of California and is housed in Berkeley. Its purpose is to collect and organize data that is used for redistricting. For the 2024 general election, it publishes 3 types of data: (i) Statement of Vote, (ii) Statement of Registration, and (iii) precinct boundaries. Statement of Vote data is available at multiple levels: County, City, School District, Community College District, and Special District. County data is broken into 4 types of precincts: RG, RR, SV, and SR. Statement of Vote data is broken down into SV and SR precincts; SV and RG precincts are both designed by the County Registrar, and SV precincts are consolidations of RG precincts. SR and RR precincts are designed by the Statewide Database and are consolidations of the SV and RG precincts that correspond to census geographic areas. Statement of Registration data is broken down by RG, RR, SR, and census block data.
 
-[Your answer here.]
+::: {.notes}
+California's statewide special election in 2025 had citizens vote on Proposition 50, a plan to redraw California district boundaries to favor the Democratic party with the goal of countering redistricting in Texas that favored the Republican party. The new AB 604 congressional maps would be drawn by the state and would stay in effect until 2030, at which point the California Citizens Redistricting Commission, an independent organization, would resume drawing congressional maps. The Secretary of State publishes the Statement of Vote, a document outlining the share of yes and no votes for the proposition broken down by county, voter registration statistics at the time of the election broken down by county, voter participation statistics for the 2025 special election broken down by county, and historical voter registration and election participation statistics at the state level. The Statewide Database is run by the state of California and is housed in Berkeley. Its purpose is to collect and organize data that is used for redistricting, which has strict requirements such as (i) equal population in districts and (ii) areas with large minority population should not be broken up. For the 2024 general election, it publishes 2 types of data: (i) Statement of Vote and (ii) Statement of Registration. Statement of Vote data is available at multiple levels: County, City, School District, Community College District, and Special District. County data is broken into 4 types of precincts: RG, RR, SV, and SR. Statement of Vote data is broken down into SV and SR precincts; SV and RG precincts are both designed by the County Registrar, and SV precincts are consolidations of RG precincts. SR and RR precincts are designed by the Statewide Database and are respective consolidations of the SV and RG precincts, and correspond to census geographic areas. Statement of Registration data is broken down by RG, RR, SR, and census block data. Data limitations include partial data for Madera County, exclusion of voting counts for small precincts with less than few ten voters due to privacy, and temporary artifacts. Also available is geographic boundaries for precincts. 
+:::
 
 # Data Cleaning
 
