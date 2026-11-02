@@ -1,7 +1,11 @@
 ---
 title: Gerrymandering
 author: Kaden Tang
-format: dashboard
+format: 
+  dashboard:
+    theme: cosmo
+    orientation: columns
+
 ---
 
 <!--
@@ -52,53 +56,79 @@ project_files/ folder, the _extensions/ folder, and data/clean/.
 #| include: false
 # Load the packages you use here.
 library(tidyverse)
+library(readxl)
+library(sf)
+library(gt)
+```
+
+```{r}
+#| label: part-1
+#| include: false
+
+# Create file table
+file_table <- tibble(
+  file_names = c(
+    "state_g24_sov_data_by_g24_srprec.csv", 
+    "g24-results-by-district.xlsx",
+    "srprec_state_g24_v01_shp.shp",
+    "AB604.shp",
+    "tl_2024_06_cd119.shp"
+  ),
+  source = c(
+    "Statewide Database",
+    "Statewide Database",
+    "Statewide Database",
+    "State Assembly",
+    "U.S. Census"
+  ),
+  unit_of_obs = c(
+    "Contest results in a geographical location, designated by county and SR precinct",
+    "Congressional contest results in a U.S. County",
+    "Geography for a location, designated by county and SR precinct",
+    "Congressional boundaries for a district under AB 604 map",
+    "Congressional boundaries for a district under 2024 map"
+  )
+)
 ```
 
 ```{r}
 #| label: part-2
 #| include: false
-# Your code here.
+
+# Load precinct voting data
 sov_ge24_srprec <- read_csv("data/state_g24_sov_data_by_g24_srprec.csv")
-head(sov_ge24_srprec)
 
-# Example (delete): save the plot as an object; the Data Cleaning page prints it.
-# example_plot <- ggplot(mpg, aes(x = displ, y = hwy)) +
-#   geom_point()
-```
-
-```{r}
-#| label: part-2
-#| include: false
-
-# Small precincts with fewer than ten voters are masked for privacy. Contest specific vote counts are not reported for these precincts. In the csv's, all values other than total vote and party split totals are "asterisked" out. Those fields in the dbfs are integers so they are zeroed out instead.
-
-# filter for rows where TOTVOT < 10
+# Filter out small precincts, whose contest specific vote counts are masked for privacy
 small_precincts <- sov_ge24_srprec |>
   filter(TOTVOTE < 10)
 
-# let's filter out these small precincts. there are 7,246 of them and we don't have contest results for them
 sov_ge24_srprec_cleaned <- sov_ge24_srprec |>
   filter(TOTVOTE >= 10)
 
-# Vote counts in Madera County files posted here do not match the certified vote count. Madera County has not yet provided Statewide Database with legally required data necessary to produce accurate redistricting data. While we work to resolve this situation, we have published partial data for Madera County on this page.
+# Filter out vote counts for Madera county, which do not match the certified vote count as reported by Statewide Database.
 
-# filter out rows corresponding to Madera County, since accuracy of these values are unclear. madera county is id code 20
-# note that COUNTY id should be chr not dbl, so have to do conversion
+# Convert COUNTY field from dbl to chr
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   mutate(COUNTY = as.character(COUNTY))
 
+# Madera county has id 20
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   filter(COUNTY != "20")
 
-# also convert vote counts from chr to doubles
+# Convert contest vote counts from chr to dbl
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   mutate(across(ASSAIP01:USSREP01, as.double))
 
-# DIST ids should be chars, not doubles
+# Convert DIST ids from dbl to chr
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   mutate(across(ADDIST:BEDIST, as.character))
 
-# note that we also have an SR with district ids 0, which is weird
+# From part 3, identified row with district id 0, corresponding to a sentry value
+
+sov_ge24_srprec_sentinel <- sov_ge24_srprec_cleaned |>
+  filter(CDDIST == "0") |>
+  select(ADDIST:BEDIST)
+
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   filter(CDDIST != "0")
 ```
@@ -106,11 +136,10 @@ sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
 ```{r}
 #| label: part-3
 #| include: false
-# Your code here.
 
-# When you add up your precincts by district, do your totals agree with those in g24-results-by-district.xlsx? Where they don’t, why not?
+# Q1: Do district totals agree with those in g24-results-by-district.xlsx?
 
-# group by congressional districts and add up votes for each congressional candidate
+# Group by congressional districts and aggregate votes for each congressional candidate
 vote_counts_by_district <- sov_ge24_srprec_cleaned |>
   group_by(CDDIST) |>
   summarize(
@@ -122,7 +151,7 @@ vote_counts_by_district <- sov_ge24_srprec_cleaned |>
   ) |>
   arrange(as.numeric(CDDIST))
 
-# we need to sort the values in each row to know the candidate parties
+# Sort votes to determine which parties actually faced off. The top 2 parties (those with non-zero votes) faced off
 vote_counts_by_district <- vote_counts_by_district |>
   rowwise() |>
   mutate(
@@ -134,37 +163,34 @@ vote_counts_by_district <- vote_counts_by_district |>
     )
   )
 
-# name columns of sorted_votes
-vote_counts_by_district$SORTED_VOTES <- map(vote_counts_by_district$SORTED_VOTES, set_names, c("one", "two", "three", "four", "five"))
+# Name columns of SORTED_VOTES
+vote_counts_by_district$SORTED_VOTES <- map(
+  vote_counts_by_district$SORTED_VOTES, 
+  set_names, 
+  c("one", "two", "three", "four", "five")
+)
 
-# need to unnest sorted_votes and keep top 2 columns
+# Unnest SORTED_VOTES and keep top 2 columns
 vote_counts_by_district <- vote_counts_by_district |>
   unnest_wider(
     SORTED_VOTES
   ) |>
   rename(MY_WINNER = one, MY_LOSER = two)
-```
 
-```{r}
-#| label: part-3
-#| include: false
-
-library(readxl)
-# load in g24 results by district and compare
+# Load election results by district
 g24_results_by_district <- read_excel("data/g24-results-by-district.xlsx")
-head(g24_results_by_district, 15)
 
-# need to extract district totals
+# Extract district totals
 district_totals <- g24_results_by_district |>
   filter(`1st Congressional District` == "District Totals")
 
-# add district totals as columns to vote_counts_by_cddist and compute differentials between my calculations
-
+# Add district totals as columns to vote_counts_by_district and compute delta between both sets of district totals
 district_totals <- district_totals |>
   mutate(
     ...2 = as.double(...2),
     ...3 = as.double(...3),
-    REAL_WINNER = pmax(...2, ...3), REAL_LOSER = pmin(...2, ...3)
+    REAL_WINNER = pmax(...2, ...3), 
+    REAL_LOSER = pmin(...2, ...3)
   )
 
 vote_differential <- vote_counts_by_district |>
@@ -175,52 +201,56 @@ vote_differential <- vote_counts_by_district |>
     LOSER_DIF = MY_LOSER - REAL_LOSER
   ) |>
   select(MY_WINNER, MY_LOSER, REAL_WINNER, REAL_LOSER, WINNER_DIF, LOSER_DIF)
-
 ```
 
 ```{r}
-# How many precincts/counties/districts featured two candidates from the same party?
+# Q2: How many districts featured two candidates from the same party?
 vote_counts_by_district <- vote_counts_by_district |>
   mutate(
     SAME_DEM = (TOTAL_CNGDEM01 > 0 & TOTAL_CNGDEM02 > 0),
     SAME_REP = (TOTAL_CNGREP01 > 0 & TOTAL_CNGREP02 > 0)
   )
 
-vote_counts_by_district |>
+same_candidate <- vote_counts_by_district |>
   summarize(
     n_SAME_DEM = sum(SAME_DEM),
     n_SAME_REP = sum(SAME_REP)
   )
 
-vote_counts_by_district |>
-  mutate(IND_CAND = (TOTAL_CNGIND01 > 0)) |>
-  summarize(n_IND = sum(IND_CAND))
-
-# Which races were the closest?
-vote_counts_by_district |>
+# Q3: Which races were the closest?
+close_races <- vote_counts_by_district |>
   mutate(
-    DIF = MY_WINNER - MY_LOSER
+    WINNER = case_when(
+      ((TOTAL_CNGDEM01 == MY_WINNER) | (TOTAL_CNGDEM02 == MY_WINNER)) ~ "DEM",
+      ((TOTAL_CNGREP01 == MY_WINNER) | (TOTAL_CNGREP02 == MY_WINNER)) ~ "REP",
+      .default = "IND"
+    ),
+    DIF = (MY_WINNER - MY_LOSER)/(MY_WINNER + MY_LOSER)
   ) |>
   arrange(DIF) |>
-  slice(1:5)
+  slice(1:5) |>
+  select(CDDIST, WINNER, DIF)
 
-# Which races were the biggest blowouts?
-vote_counts_by_district |>
+# Q4: Which races were the biggest blowouts?
+blowout_races <- vote_counts_by_district |>
   mutate(
-    DIF = MY_WINNER - MY_LOSER
+    WINNER = case_when(
+      ((TOTAL_CNGDEM01 == MY_WINNER) | (TOTAL_CNGDEM02 == MY_WINNER)) ~ "DEM",
+      ((TOTAL_CNGREP01 == MY_WINNER) | (TOTAL_CNGREP02 == MY_WINNER)) ~ "REP",
+      .default = "IND"
+    ),
+    DIF = (MY_WINNER - MY_LOSER)/(MY_WINNER + MY_LOSER)
   ) |>
   arrange(desc(DIF)) |>
-  slice(1:5)
+  slice(1:5) |>
+  select(CDDIST, WINNER, DIF)
 ```
 
 ```{r}
 #| label: part-4
 #| include: false
-# mean-median score
 
-# just use our votes count by district map
-
-# mean-median score
+# Compute voting shares
 vote_counts_by_district <- vote_counts_by_district |>
   rowwise() |>
   mutate(
@@ -232,26 +262,7 @@ vote_counts_by_district <- vote_counts_by_district |>
     REP_SHARE = (TOTAL_CNGREP01 + TOTAL_CNGREP02) / TOTAL_VOTES,
   )
 
-vote_counts_by_district |>
-  summarize(
-    mean_median_score = mean(REP_SHARE) - median(REP_SHARE)
-  )
-
-vote_counts_by_district |>
-  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
-  ggplot(
-    mapping = aes(x = SHARE, fill = PARTY)
-  ) +
-  scale_fill_manual(
-    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red")
-  ) +
-  geom_density(alpha = 0.4)
-
-# now wasted votes for each party
-
-# how to compute when both candidates are same party? Well if both candidates are democrat,
-# wasted votes for each candidate count toward democrats. which makes sense since that distict must be very democratic
-
+# Compute wasted votes
 vote_counts_by_district <- vote_counts_by_district |>
   mutate(
     DEM_WASTED = case_when(
@@ -268,13 +279,24 @@ vote_counts_by_district <- vote_counts_by_district |>
     )
   )
 
-# compute efficiency score
-vote_counts_by_district |>
-  summarize(
-    efficiency_score = (sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES)
+# Plot distribution of voting shares
+shares_dist <- vote_counts_by_district |>
+  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
+  ggplot(
+    mapping = aes(x = SHARE, fill = PARTY)
+  ) +
+  scale_fill_manual(
+    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red"),
+    name = "Party"
+  ) +
+  geom_density(alpha = 0.4) +
+  labs(
+    title = "General Election Party Vote Shares across Congressional Districts",
+    x = "Vote Share"
   )
 
-vote_counts_by_district |>
+# Plot distribution of wasted votes
+wasted_dist <- vote_counts_by_district |>
   pivot_longer(
     cols = c("DEM_WASTED", "REP_WASTED"),
     names_to = "PARTY",
@@ -287,9 +309,21 @@ vote_counts_by_district |>
     )
   ) +
   scale_fill_manual(
-    values = c("DEM_WASTED" = "blue", "REP_WASTED" = "red")
+    values = c("DEM_WASTED" = "blue", "REP_WASTED" = "red"),
+    name = "Party"
   ) +
-  geom_density(alpha = 0.4)
+  geom_density(alpha = 0.4) +
+  labs(
+    title = "General Election Wasted Party Votes across Congressional Districts",
+    x = "Wasted Votes"
+  )
+
+# Compute advantage scores
+advantage_scores <- vote_counts_by_district |>
+  summarize(
+    mean_median = round(mean(REP_SHARE) - median(REP_SHARE), 3),
+    efficiency_gap = round((sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES), 3)
+  )
 ```
 
 ```{r}
@@ -298,93 +332,49 @@ vote_counts_by_district |>
 #| cache: true
 #| cache.extra: !expr knitr::knit_code$get("part-2")
 
-library(sf)
+# Read SR precinct shape data
 sr_shp <- read_sf("data/shapefiles/srprec_state_g24_v01_shp.shp")
-head(sr_shp)
-```
 
-```{r}
-#| label: part-5
-#| include: false
-#| cache: true
-#| cache.extra: !expr knitr::knit_code$get("part-2")
-
+# Fix geometry errors
 sr_shp <- sr_shp |>
   st_transform(3310) |>          # switch to equal area projection first
   st_set_precision(1) |>         # snap points to 1 m grid
   st_make_valid() |>             # fix self-intersections/bow-ties
   st_collection_extract("POLYGON")
 
-sr_shp
-```
-
-```{r}
-#| label: part-5
-#| include: false
-#| cache: true
-#| cache.extra: !expr knitr::knit_code$get("part-2")
-
-# load AB 604 district map
+# Load AB 604 district map
 ab604 <- read_sf("data/shapefiles/AB604/AB604.shp")
+
+# Transform crs to match that of SR shape data
 ab604 <- ab604 |> st_transform(crs = 3310)
-ab604
-```
 
-```{r}
-#| label: part-5
-#| include: false
-#| cache: true
-#| cache.extra: !expr knitr::knit_code$get("part-2")
+# A single SR precinct can correspond to multiple counties. Our primary key is (county, rows)
+# County ids don't match between the precinct shape data and precinct voting data. But SRPREC_KEYS do match
 
-# how to compute intersection between two polygons? Maybe st_intersection? And then st_area?
-
-# poly1 <- st_polygon(
-#   list(
-#     matrix(
-#       c(0, 0, 0, 1, 1, 1, 1, 0, 0, 0),
-#       ncol = 2,
-#       byrow = T
-#     )
-#   )
-# )
-# poly2 <- st_polygon(
-#   list(
-#     matrix(
-#       c(0, 0, 0, 0.5, 1, 1, 1, 0, 0, 0),
-#       ncol = 2,
-#       byrow = T
-#     )
-#   ),
-# )
-# plot(poly1, color = "blue", lwd = 16)
-# plot(poly2, color = "red", add = T)
-# st_area(st_intersection(st_sfc(poly1), st_sfc(poly2)))
-
-# note that a single sr precinct can correspond to multiple rows/counties, so our primary key is actually (county, srprec)
-# need to first remove trailing 0s in county
-
-# county ids are not matching, but SRPREC_KEYS do
-
-# join precinct shape data with precinct voting data
+# Join precinct shape data with precinct voting data
 precinct_joined <- inner_join(sr_shp, sov_ge24_srprec_cleaned, by = "SRPREC_KEY")
-precinct_joined <- precinct_joined |> mutate(precinct_area = st_area(precinct_joined))
 
-# compute the intersection between precinct shape data and district shape data
+# Compute area of each precinct
+precinct_joined <- precinct_joined |> 
+  mutate(precinct_area = st_area(precinct_joined))
+
+# Compute the intersection between each district and its overlapping precincts
 precinct_ab604_joined <- st_intersection(ab604, precinct_joined)
-# take intersection area and divide by area of precinct
+
+# Compute area of intersection and divide by total area of precinct to get our scaling factor
 precinct_ab604_joined <- precinct_ab604_joined |>
   mutate(
     intersection_area = st_area(precinct_ab604_joined),
     allocation = as.double(intersection_area/precinct_area)
   )
 
-# compute proportion of votes for each district based on intersection area. round to nearest integer 
+# Compute proportion of votes for each district based on our scaling factor, rounding to nearest integer 
 precinct_ab604_joined <- precinct_ab604_joined |> 
   mutate(
     across(ASSAIP01:USSREP01, \(x) round(x * allocation))
   )
 
-# now compute aggregate district counts
+# Compute aggregate contest vote counts for each district
 ab604_district_counts <- precinct_ab604_joined |>
   group_by(DISTRICT) |>
   mutate(
@@ -394,11 +384,9 @@ ab604_district_counts <- precinct_ab604_joined |>
   ungroup() |>
   select(DISTRICT, CNGDEM01, CNGDEM02, CNGREP01, CNGREP02, CNGIND01)
 
-# mean-median score
+# Can just recycle our work from part 4
 
-# just use our votes count by district map
-
-# mean-median score
+# Compute voting shares
 ab604_district_counts <- ab604_district_counts |>
   mutate(
     TOTAL_VOTES = CNGDEM01 + CNGDEM02 + CNGREP01 + CNGREP02 + CNGIND01,
@@ -406,50 +394,31 @@ ab604_district_counts <- ab604_district_counts |>
     REP_SHARE = (CNGREP01 + CNGREP02) / TOTAL_VOTES
   )
 
-ab604_district_counts |>
-  summarize(
-    mean_median_score = mean(REP_SHARE) - median(REP_SHARE)
-  )
-
-ab604_district_counts |>
-  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
-  ggplot(
-    mapping = aes(x = SHARE, fill = PARTY)
-  ) +
-  scale_fill_manual(
-    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red")
-  ) +
-  geom_density(alpha = 0.4)
-
-# now wasted votes for each party
-
-# compute when candidates are in same party
+# Compute when candidates are in same party
 ab604_district_counts <- ab604_district_counts |>
   mutate(
     SAME_DEM = (CNGDEM01 > 0 & CNGDEM02 > 0),
     SAME_REP = (CNGREP01 > 0 & CNGREP02 > 0)
   )
 
-# also when get my_winner and my_loser
+# Identify the candidate parties
 ab604_district_counts <- ab604_district_counts |>
   rowwise() |>
   mutate(
     SORTED_VOTES = list(sort(c_across(CNGDEM01:CNGIND01), decreasing = T))
   )
 
-# name each item of sorted_votes
+# Name each item in SORTED_VOTEES
 ab604_district_counts$SORTED_VOTES <- map(ab604_district_counts$SORTED_VOTES, set_names, c("one", "two", "three", "four", "five"))
 
-# need to unnest sorted_votes and keep top 2 columns
+# Unnest sorted_votes and keep top 2 columns
 ab604_district_counts <- ab604_district_counts |>
   unnest_wider(
     SORTED_VOTES
   ) |>
   rename(MY_WINNER = one, MY_LOSER = two)
 
-# how to compute when both candidates are same party? Well if both candidates are democrat,
-# wasted votes for each candidate count toward democrats. which makes sense since that distict must be very democratic
-
+# Compute wasted votes
 ab604_district_counts <- ab604_district_counts |>
   mutate(
     DEM_WASTED = case_when(
@@ -466,12 +435,18 @@ ab604_district_counts <- ab604_district_counts |>
     )
   )
 
-# compute efficiency score
+# Plot distribution of vote shares
 ab604_district_counts |>
-  summarize(
-    efficiency_score = (sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES)
-  )
+  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
+  ggplot(
+    mapping = aes(x = SHARE, fill = PARTY)
+  ) +
+  scale_fill_manual(
+    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red")
+  ) +
+  geom_density(alpha = 0.4)
 
+# Plot distribution of wasted votes
 ab604_district_counts |>
   pivot_longer(
     cols = c("DEM_WASTED", "REP_WASTED"),
@@ -488,52 +463,420 @@ ab604_district_counts |>
     values = c("DEM_WASTED" = "blue", "REP_WASTED" = "red")
   ) +
   geom_density(alpha = 0.4)
+
+# Compute advantage scores
+ab604_advantage_scores <- ab604_district_counts |>
+  summarize(
+    mean_median_ = round(mean(REP_SHARE) - median(REP_SHARE), 3),
+    efficiency_gap = round((sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES), 3)
+  )
 ```
 
 ```{r}
 #| label: part-6
 #| include: false
-# Your code here.
+
+# Encode party winner and add district geometry to ab604_district_counts df
+ab604_district_counts <- ab604_district_counts |>
+  mutate(
+    WINNER = case_when(
+      ((CNGDEM01 == MY_WINNER) | (CNGDEM02 == MY_WINNER)) ~ "DEM",
+      ((CNGREP01 == MY_WINNER) | (CNGREP02 == MY_WINNER)) ~ "REP",
+      .default = "IND"
+    ),
+    geometry = (ab604 |> arrange(as.double(DISTRICT)))$geometry
+  ) |>
+  st_sf(crs = 3310)
+
+# Map of AB 604 districts colored by party
+outcomes_ab604 <- ggplot() +
+  geom_sf(
+    data = ab604_district_counts,
+    mapping = aes(fill = WINNER),
+    alpha = 0.4
+  ) +
+  scale_fill_manual(
+    values = c("DEM" = "blue", "REP" = "red", "IND" = "yellow"),
+    name = "Winner"
+  ) +
+  labs(title = "2024 General Election Outcomes for Congressional Districts under AB 604 Map") +
+  theme(
+    panel.background = element_blank(),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) 
+
+# Load 2024 district shape data
+districts_2024 <- read_sf("data/shapefiles/tl_2024_06_cd119.shp")
+
+# Encode party winner and add district geometry to district_totals df
+vote_counts_by_district <- vote_counts_by_district |>
+  mutate(
+    WINNER = case_when(
+      ((TOTAL_CNGDEM01 == MY_WINNER) | (TOTAL_CNGDEM02 == MY_WINNER)) ~ "DEM",
+      ((TOTAL_CNGREP01 == MY_WINNER) | (TOTAL_CNGREP02 == MY_WINNER)) ~ "REP",
+      .default = "IND"
+    ),
+    geometry = (districts_2024 |> st_transform(crs = 3310) |> arrange(as.double(CD119FP)))$geometry
+  ) |>
+  st_sf()
+
+# Map of 2024 districts colored by party
+outcomes_2024 <- ggplot() +
+  geom_sf(
+    data = vote_counts_by_district,
+    mapping = aes(fill = WINNER),
+    alpha = 0.4
+  ) +
+  scale_fill_manual(
+    values = c("DEM" = "blue", "REP" = "red", "IND" = "yellow"),
+    name = "Winner"
+  ) +
+  labs(title = "2024 General Election Outcomes for Congressional Districts under 2024 Map") +
+  theme(
+    panel.background = element_blank(),
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) 
+
+# Number of seats won by each party. Note we've already computed advantage scores earlier
+seats_won_ab604 <- ab604_district_counts |>
+  summarize(
+    DEM = sum(WINNER == "DEM"),
+    REP = sum(WINNER == "REP")
+  ) |>
+  as_tibble() |>
+  select(DEM, REP)
+
+seats_won_2024 <- vote_counts_by_district |>
+  summarize(
+    DEM = sum(WINNER == "DEM"),
+    REP = sum(WINNER == "REP")
+  ) |>
+  as_tibble() |>
+  select(DEM, REP)
 ```
 
 # Results
 
-[Your answer here.]
+## Column {width=40%}
+### Row {height=70%}
+```{r}
+outcomes_2024
+```
+
+### Row {height=30%}
+```{r}
+seats_won_2024 |> 
+  gt() |>
+  tab_header(
+    title = md("**Seats by Party**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+```{r}
+advantage_scores |> 
+  gt() |>
+    tab_header(
+    title = md("**Fairness Scores**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+## Column {width=40%}
+### Row {height=70%}
+```{r}
+outcomes_ab604
+```
+
+### Row {height=30%}
+```{r}
+seats_won_ab604 |> 
+  gt() |>
+  tab_header(
+    title = md("**Seats by Party**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+```{r}
+ab604_advantage_scores |> 
+  gt() |>
+    tab_header(
+    title = md("**Fairness Scores**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+## Column {width=20%}
+Under the AB 604 map, (i) Democratic Party would have won 4 additional seats in the House of Representatives; (ii) decrease in mean-median score; and (iii) increase in efficiency gap, suggesting that a larger proportion of wasted votes are Republican. Based on this data, it seems that Prop 50 would achieve its goal of increasing democratic representation in Congress. 
 
 {{< page-code part-6 >}}
 
 # About the Data {scrolling="true"}
-California's statewide special election in 2025 had citizens vote on Proposition 50, a plan to redraw California district boundaries to favor the Democratic party with the goal of countering redistricting in Texas that favored the Republican party. The new AB 604 congressional maps would be drawn by the state and would stay in effect until 2030, at which point the California Citizens Redistricting Commission, an independent organization, would resume drawing congressional maps. The Secretary of State publishes the Statement of Vote, a document outlining election results and voter registration & participation statistics broken down by county. The Statewide Database is run by the state of California and is housed in Berkeley. Its purpose is to collect and organize data that is used for redistricting. For the 2024 general election, it publishes 3 types of data: (i) Statement of Vote, (ii) Statement of Registration, and (iii) precinct boundaries. Statement of Vote data is available at multiple levels: County, City, School District, Community College District, and Special District. County data is broken into 4 types of precincts: RG, RR, SV, and SR. Statement of Vote data is broken down into SV and SR precincts; SV and RG precincts are both designed by the County Registrar, and SV precincts are consolidations of RG precincts. SR and RR precincts are designed by the Statewide Database and are consolidations of the SV and RG precincts that correspond to census geographic areas. Statement of Registration data is broken down by RG, RR, SR, and census block data.
+California's statewide special election in 2025 had citizens vote on Proposition 50, a plan to redraw California district boundaries to favor the Democratic party with the goal of countering redistricting in Texas that favored the Republican party. The new AB 604 congressional maps would be drawn by the state and would stay in effect until 2030, at which point the California Citizens Redistricting Commission, an independent organization, would resume drawing congressional maps. The Secretary of State publishes the Statement of Vote, a document outlining election results and voter registration & participation statistics broken down by county. 
 
-::: {.notes}
+The Statewide Database is run by the state of California and is housed in Berkeley. Its purpose is to collect and organize data that is used for redistricting. For the 2024 general election, it publishes 3 types of data: (i) Statement of Vote, (ii) Statement of Registration, and (iii) precinct boundaries. Statement of Vote data is available at multiple levels: County, City, School District, Community College District, and Special District. County data is broken into 4 types of precincts: RG, RR, SV, and SR. Statement of Vote data is broken down into SV and SR precincts; SV and RG precincts are both designed by the County Registrar, and SV precincts are consolidations of RG precincts. SR and RR precincts are designed by the Statewide Database and are consolidations of the SV and RG precincts that correspond to census geographic areas. Statement of Registration data is broken down by RG, RR, SR, and census block data.
+
+```{r}
+file_table |>
+  gt() |>
+    tab_header(
+    title = md("**Files**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+<!-- ::: {.notes}
 California's statewide special election in 2025 had citizens vote on Proposition 50, a plan to redraw California district boundaries to favor the Democratic party with the goal of countering redistricting in Texas that favored the Republican party. The new AB 604 congressional maps would be drawn by the state and would stay in effect until 2030, at which point the California Citizens Redistricting Commission, an independent organization, would resume drawing congressional maps. The Secretary of State publishes the Statement of Vote, a document outlining the share of yes and no votes for the proposition broken down by county, voter registration statistics at the time of the election broken down by county, voter participation statistics for the 2025 special election broken down by county, and historical voter registration and election participation statistics at the state level. The Statewide Database is run by the state of California and is housed in Berkeley. Its purpose is to collect and organize data that is used for redistricting, which has strict requirements such as (i) equal population in districts and (ii) areas with large minority population should not be broken up. For the 2024 general election, it publishes 2 types of data: (i) Statement of Vote and (ii) Statement of Registration. Statement of Vote data is available at multiple levels: County, City, School District, Community College District, and Special District. County data is broken into 4 types of precincts: RG, RR, SV, and SR. Statement of Vote data is broken down into SV and SR precincts; SV and RG precincts are both designed by the County Registrar, and SV precincts are consolidations of RG precincts. SR and RR precincts are designed by the Statewide Database and are respective consolidations of the SV and RG precincts, and correspond to census geographic areas. Statement of Registration data is broken down by RG, RR, SR, and census block data. Data limitations include partial data for Madera County, exclusion of voting counts for small precincts with less than few ten voters due to privacy, and temporary artifacts. Also available is geographic boundaries for precincts. 
-:::
+::: -->
 
 # Data Cleaning
 
-[Your answer here.]
-
+## Column
 ```{r}
-#| title: "Example: delete this"
-example_plot
+head(sov_ge24_srprec, 3)
+```
+
+::: {.card title="Code"}
+```{.r}
+# Convert COUNTY field from dbl to chr
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(COUNTY = as.character(COUNTY))
+# Convert contest vote counts from chr to dbl
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(across(ASSAIP01:USSREP01, as.double))
+# Convert DIST ids from dbl to chr
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  mutate(across(ADDIST:BEDIST, as.character))
+```
+:::
+
+## Column
+### Row {height=50%}
+**From Statewide Database**: Vote counts in Madera County files posted here do not match the certified vote count. Madera County has not yet provided Statewide Database with legally required data necessary to produce accurate redistricting data. While we work to resolve this situation, we have published partial data for Madera County on this page.
+
+Small precincts with fewer than ten voters are masked for privacy. Contest specific vote counts are not reported for these precincts. In the csv's, all values other than total vote and party split totals are "asterisked" out. Those fields in the dbfs are integers so they are zeroed out instead.
+
+### Row {height=50%}
+::: {.card title="Code"}
+```{.r}
+# Madera county has id 20
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  filter(COUNTY != "20")
+# Filter out small precincts
+sov_ge24_srprec_cleaned <- sov_ge24_srprec |>
+  filter(TOTVOTE >= 10)
+```
+:::
+
+## Column
+### Row
+```{r}
+sov_ge24_srprec_sentinel |> gt()
+```
+
+### Row
+::: {.card title="Code"}
+```{.r}
+# From part 3, identified row with district id 0, 
+# corresponding to a sentry value
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  filter(CDDIST != "0")
+```
+:::
+
+### Row
+```{r}
+tibble(
+  context = c("Before cleaning", "After cleaning"),
+  rows = c(dim(sov_ge24_srprec)[1], dim(sov_ge24_srprec_cleaned)[1]),
+  cols = c(dim(sov_ge24_srprec)[2], dim(sov_ge24_srprec_cleaned)[2])
+) |> gt()
 ```
 
 {{< page-code part-2 >}}
 
 # Exploratory Analysis
 
-[Your answer here.]
+## Column
+### Row {height=75%}
+```{r}
+vote_differential |>
+  mutate(WINNER_DIF = WINNER_DIF/REAL_WINNER, LOSER_DIF = LOSER_DIF/REAL_LOSER) |>
+  gt() |>
+    tab_header(
+    title = md("**Clean Data vs. Official District Totals. Diffs computed as (MY-ACTUAL)/ACTUAL**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+### Row
+```{r}
+same_candidate |>
+  rename(DEM = n_SAME_DEM, REP = n_SAME_REP) |>
+  gt() |>
+    tab_header(
+    title = md("**Same Candidate Elections**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+## Column
+
+### Row
+```{r}
+close_races |>
+  gt() |>
+    tab_header(
+    title = md("**Close Races. Diffs computed as (winner-loser)/total votes**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+### Row
+```{r}
+blowout_races |>
+  gt() |>
+    tab_header(
+    title = md("**Blowout Races. Diffs computed as (winner-loser)/total votes**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
 
 {{< page-code part-3 >}}
 
 # Partisan Advantage
 
-[Your answer here.]
+## Column
+### Row
+```{r}
+vote_counts_by_district |>
+  mutate(
+    WINNER = case_when(
+      ((TOTAL_CNGDEM01 == MY_WINNER) | (TOTAL_CNGDEM02 == MY_WINNER)) ~ "DEM",
+      ((TOTAL_CNGREP01 == MY_WINNER) | (TOTAL_CNGREP02 == MY_WINNER)) ~ "REP",
+      .default = "IND"
+    ),
+    DIF = (MY_WINNER - MY_LOSER)/(MY_WINNER + MY_LOSER)
+  ) |>
+  arrange(as.double(CDDIST)) |>
+  as_tibble() |>
+  select(CDDIST, WINNER, DEM_SHARE, REP_SHARE, DIF) |>
+  gt() |>
+  tab_header(
+    title = md("**District Outcomes**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+### Row
+```{r}
+seats_won_2024 |> 
+  gt() |>
+  tab_header(
+    title = md("**Seats by Party**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+### Row
+```{r}
+advantage_scores |> 
+  gt() |>
+    tab_header(
+    title = md("**Fairness Scores**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+## Column
+### Row
+```{r}
+shares_dist
+```
+
+### Row
+
+```{r}
+wasted_dist
+```
 
 {{< page-code part-4 >}}
 
 # Re-running the 2024 Election
 
-[Your answer here.]
+## Column
+### Row
+I chose Approach A: Area-weighted interpolation, which rests on the assumption that voters are spread evenly across their precincts. 
+
+### Row
+```{r}
+ab604_district_counts |>
+  as_tibble() |>
+  select(DISTRICT, CNGDEM01, CNGDEM02, CNGREP01, CNGREP02) |>
+  gt() |>
+    tab_header(
+    title = md("**District Votes**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
+
+## Column
+
+```{r}
+tibble(
+  context = c("cleaned", "allocation"),
+  CNGDEM01 = c(sum(ab604_district_counts$CNGDEM01), sum(vote_counts_by_district$TOTAL_CNGDEM01)),
+  CNGDEM02 = c(sum(ab604_district_counts$CNGDEM02), sum(vote_counts_by_district$TOTAL_CNGDEM02)),
+  CNGREP01 = c(sum(ab604_district_counts$CNGREP01), sum(vote_counts_by_district$TOTAL_CNGREP01)),
+  CNGREP02 = c(sum(ab604_district_counts$CNGREP02), sum(vote_counts_by_district$TOTAL_CNGREP02)),
+  CNGIND01 = c(sum(ab604_district_counts$CNGIND01), sum(vote_counts_by_district$TOTAL_CNGIND01))
+) |>
+gt() |>
+tab_header(
+    title = md("**Vote Counts Comparison**")
+  ) |>
+  tab_style(
+    style = cell_borders(sides = "all", color = "grey40", weight = px(2)),
+    locations = list(cells_body(), cells_column_labels())
+  )
+```
 
 {{< page-code part-5 >}}
