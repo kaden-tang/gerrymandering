@@ -97,6 +97,10 @@ sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
 # DIST ids should be chars, not doubles
 sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
   mutate(across(ADDIST:BEDIST, as.character))
+
+# note that we also have an SR with district ids 0, which is weird
+sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
+  filter(CDDIST != "0")
 ```
 
 ```{r}
@@ -106,13 +110,186 @@ sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
 
 # When you add up your precincts by district, do your totals agree with those in g24-results-by-district.xlsx? Where they don’t, why not?
 
-# 
+# group by congressional districts and add up votes for each congressional candidate
+vote_counts_by_district <- sov_ge24_srprec_cleaned |>
+  group_by(CDDIST) |>
+  summarize(
+    TOTAL_CNGDEM01 = sum(CNGDEM01),
+    TOTAL_CNGDEM02 = sum(CNGDEM02),
+    TOTAL_CNGREP01 = sum(CNGREP01),
+    TOTAL_CNGREP02 = sum(CNGREP02),
+    TOTAL_CNGIND01 = sum(CNGIND01)
+  ) |>
+  arrange(as.numeric(CDDIST))
+
+# we need to sort the values in each row to know the candidate parties
+vote_counts_by_district <- vote_counts_by_district |>
+  rowwise() |>
+  mutate(
+    SORTED_VOTES = list(
+      sort(
+        c_across(TOTAL_CNGDEM01:TOTAL_CNGIND01),
+        decreasing = T
+      )
+    )
+  )
+
+# name columns of sorted_votes
+vote_counts_by_district$SORTED_VOTES <- map(vote_counts_by_district$SORTED_VOTES, set_names, c("one", "two", "three", "four", "five"))
+
+# need to unnest sorted_votes and keep top 2 columns
+vote_counts_by_district <- vote_counts_by_district |>
+  unnest_wider(
+    SORTED_VOTES
+  ) |>
+  rename(MY_WINNER = one, MY_LOSER = two)
+```
+
+```{r}
+#| label: part-3
+#| include: false
+
+library(readxl)
+# load in g24 results by district and compare
+g24_results_by_district <- read_excel("data/g24-results-by-district.xlsx")
+head(g24_results_by_district, 15)
+
+# need to extract district totals
+district_totals <- g24_results_by_district |>
+  filter(`1st Congressional District` == "District Totals")
+
+# add district totals as columns to vote_counts_by_cddist and compute differentials between my calculations
+
+district_totals <- district_totals |>
+  mutate(
+    ...2 = as.double(...2),
+    ...3 = as.double(...3),
+    REAL_WINNER = pmax(...2, ...3), REAL_LOSER = pmin(...2, ...3)
+  )
+
+vote_differential <- vote_counts_by_district |>
+  mutate(
+    REAL_WINNER = district_totals$REAL_WINNER,
+    REAL_LOSER = district_totals$REAL_LOSER,
+    WINNER_DIF = MY_WINNER - REAL_WINNER,
+    LOSER_DIF = MY_LOSER - REAL_LOSER
+  ) |>
+  select(MY_WINNER, MY_LOSER, REAL_WINNER, REAL_LOSER, WINNER_DIF, LOSER_DIF)
+
+```
+
+```{r}
+# How many precincts/counties/districts featured two candidates from the same party?
+vote_counts_by_district <- vote_counts_by_district |>
+  mutate(
+    SAME_DEM = (TOTAL_CNGDEM01 > 0 & TOTAL_CNGDEM02 > 0),
+    SAME_REP = (TOTAL_CNGREP01 > 0 & TOTAL_CNGREP02 > 0)
+  )
+
+vote_counts_by_district |>
+  summarize(
+    n_SAME_DEM = sum(SAME_DEM),
+    n_SAME_REP = sum(SAME_REP)
+  )
+
+vote_counts_by_district |>
+  mutate(IND_CAND = (TOTAL_CNGIND01 > 0)) |>
+  summarize(n_IND = sum(IND_CAND))
+
+# Which races were the closest?
+vote_counts_by_district |>
+  mutate(
+    DIF = MY_WINNER - MY_LOSER
+  ) |>
+  arrange(DIF) |>
+  slice(1:5)
+
+# Which races were the biggest blowouts?
+vote_counts_by_district |>
+  mutate(
+    DIF = MY_WINNER - MY_LOSER
+  ) |>
+  arrange(desc(DIF)) |>
+  slice(1:5)
 ```
 
 ```{r}
 #| label: part-4
 #| include: false
-# Your code here.
+# mean-median score
+
+# just use our votes count by district map
+
+# mean-median score
+vote_counts_by_district <- vote_counts_by_district |>
+  rowwise() |>
+  mutate(
+    TOTAL_VOTES = sum(c_across(TOTAL_CNGDEM01:TOTAL_CNGIND01))
+  ) |>
+  ungroup() |>
+  mutate(
+    DEM_SHARE = (TOTAL_CNGDEM01 + TOTAL_CNGDEM02) / TOTAL_VOTES,
+    REP_SHARE = (TOTAL_CNGREP01 + TOTAL_CNGREP02) / TOTAL_VOTES,
+  )
+
+vote_counts_by_district |>
+  summarize(
+    mean_median_score = mean(REP_SHARE) - median(REP_SHARE)
+  )
+
+vote_counts_by_district |>
+  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
+  ggplot(
+    mapping = aes(x = SHARE, fill = PARTY)
+  ) +
+  scale_fill_manual(
+    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red")
+  ) +
+  geom_density(alpha = 0.4)
+
+# now wasted votes for each party
+
+# how to compute when both candidates are same party? Well if both candidates are democrat,
+# wasted votes for each candidate count toward democrats. which makes sense since that distict must be very democratic
+
+vote_counts_by_district <- vote_counts_by_district |>
+  mutate(
+    DEM_WASTED = case_when(
+        SAME_DEM == 1 ~ ((MY_WINNER - (floor(TOTAL_VOTES/2) + 1)) + MY_LOSER),
+        MY_WINNER == TOTAL_CNGDEM01 ~ (MY_WINNER - (floor(TOTAL_VOTES/2) + 1)),
+        MY_LOSER == TOTAL_CNGDEM01 ~ MY_LOSER,
+        .default = 0
+      ),
+    REP_WASTED = case_when(
+      SAME_REP == 1 ~ ((MY_WINNER - (floor(TOTAL_VOTES/2) + 1)) + MY_LOSER),
+      MY_WINNER == TOTAL_CNGREP01 ~ (MY_WINNER - (floor(TOTAL_VOTES/2) + 1)),
+      MY_LOSER == TOTAL_CNGREP01 ~ MY_LOSER,
+      .default = 0
+    )
+  )
+
+# compute efficiency score
+vote_counts_by_district |>
+  summarize(
+    efficiency_score = (sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES)
+  )
+
+vote_counts_by_district |>
+  pivot_longer(
+    cols = c("DEM_WASTED", "REP_WASTED"),
+    names_to = "PARTY",
+    values_to = "WASTED_VOTES"
+  ) |>
+  ggplot(
+    mapping = aes(
+      x = WASTED_VOTES,
+      fill = PARTY
+    )
+  ) +
+  scale_fill_manual(
+    values = c("DEM_WASTED" = "blue", "REP_WASTED" = "red")
+  ) +
+  geom_density(alpha = 0.4)
 ```
 
 ```{r}
@@ -120,7 +297,197 @@ sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
 #| include: false
 #| cache: true
 #| cache.extra: !expr knitr::knit_code$get("part-2")
-# Your code here.
+
+library(sf)
+sr_shp <- read_sf("data/shapefiles/srprec_state_g24_v01_shp.shp")
+head(sr_shp)
+```
+
+```{r}
+#| label: part-5
+#| include: false
+#| cache: true
+#| cache.extra: !expr knitr::knit_code$get("part-2")
+
+sr_shp <- sr_shp |>
+  st_transform(3310) |>          # switch to equal area projection first
+  st_set_precision(1) |>         # snap points to 1 m grid
+  st_make_valid() |>             # fix self-intersections/bow-ties
+  st_collection_extract("POLYGON")
+
+sr_shp
+```
+
+```{r}
+#| label: part-5
+#| include: false
+#| cache: true
+#| cache.extra: !expr knitr::knit_code$get("part-2")
+
+# load AB 604 district map
+ab604 <- read_sf("data/shapefiles/AB604/AB604.shp")
+ab604 <- ab604 |> st_transform(crs = 3310)
+ab604
+```
+
+```{r}
+#| label: part-5
+#| include: false
+#| cache: true
+#| cache.extra: !expr knitr::knit_code$get("part-2")
+
+# how to compute intersection between two polygons? Maybe st_intersection? And then st_area?
+
+# poly1 <- st_polygon(
+#   list(
+#     matrix(
+#       c(0, 0, 0, 1, 1, 1, 1, 0, 0, 0),
+#       ncol = 2,
+#       byrow = T
+#     )
+#   )
+# )
+# poly2 <- st_polygon(
+#   list(
+#     matrix(
+#       c(0, 0, 0, 0.5, 1, 1, 1, 0, 0, 0),
+#       ncol = 2,
+#       byrow = T
+#     )
+#   ),
+# )
+# plot(poly1, color = "blue", lwd = 16)
+# plot(poly2, color = "red", add = T)
+# st_area(st_intersection(st_sfc(poly1), st_sfc(poly2)))
+
+# note that a single sr precinct can correspond to multiple rows/counties, so our primary key is actually (county, srprec)
+# need to first remove trailing 0s in county
+
+# county ids are not matching, but SRPREC_KEYS do
+
+# join precinct shape data with precinct voting data
+precinct_joined <- inner_join(sr_shp, sov_ge24_srprec_cleaned, by = "SRPREC_KEY")
+precinct_joined <- precinct_joined |> mutate(precinct_area = st_area(precinct_joined))
+
+# compute the intersection between precinct shape data and district shape data
+precinct_ab604_joined <- st_intersection(ab604, precinct_joined)
+# take intersection area and divide by area of precinct
+precinct_ab604_joined <- precinct_ab604_joined |>
+  mutate(
+    intersection_area = st_area(precinct_ab604_joined),
+    allocation = as.double(intersection_area/precinct_area)
+  )
+
+# compute proportion of votes for each district based on intersection area. round to nearest integer 
+precinct_ab604_joined <- precinct_ab604_joined |> 
+  mutate(
+    across(ASSAIP01:USSREP01, \(x) round(x * allocation))
+  )
+
+# now compute aggregate district counts
+ab604_district_counts <- precinct_ab604_joined |>
+  group_by(DISTRICT) |>
+  mutate(
+    across(ASSAIP01:USSREP01, sum)
+  ) |>
+  slice(1) |>
+  ungroup() |>
+  select(DISTRICT, CNGDEM01, CNGDEM02, CNGREP01, CNGREP02, CNGIND01)
+
+# mean-median score
+
+# just use our votes count by district map
+
+# mean-median score
+ab604_district_counts <- ab604_district_counts |>
+  mutate(
+    TOTAL_VOTES = CNGDEM01 + CNGDEM02 + CNGREP01 + CNGREP02 + CNGIND01,
+    DEM_SHARE = (CNGDEM01 + CNGDEM02) / TOTAL_VOTES,
+    REP_SHARE = (CNGREP01 + CNGREP02) / TOTAL_VOTES
+  )
+
+ab604_district_counts |>
+  summarize(
+    mean_median_score = mean(REP_SHARE) - median(REP_SHARE)
+  )
+
+ab604_district_counts |>
+  pivot_longer(cols = c("DEM_SHARE", "REP_SHARE"), names_to = "PARTY", values_to = "SHARE") |>
+  ggplot(
+    mapping = aes(x = SHARE, fill = PARTY)
+  ) +
+  scale_fill_manual(
+    values = c("DEM_SHARE" = "blue", "REP_SHARE" = "red")
+  ) +
+  geom_density(alpha = 0.4)
+
+# now wasted votes for each party
+
+# compute when candidates are in same party
+ab604_district_counts <- ab604_district_counts |>
+  mutate(
+    SAME_DEM = (CNGDEM01 > 0 & CNGDEM02 > 0),
+    SAME_REP = (CNGREP01 > 0 & CNGREP02 > 0)
+  )
+
+# also when get my_winner and my_loser
+ab604_district_counts <- ab604_district_counts |>
+  rowwise() |>
+  mutate(
+    SORTED_VOTES = list(sort(c_across(CNGDEM01:CNGIND01), decreasing = T))
+  )
+
+# name each item of sorted_votes
+ab604_district_counts$SORTED_VOTES <- map(ab604_district_counts$SORTED_VOTES, set_names, c("one", "two", "three", "four", "five"))
+
+# need to unnest sorted_votes and keep top 2 columns
+ab604_district_counts <- ab604_district_counts |>
+  unnest_wider(
+    SORTED_VOTES
+  ) |>
+  rename(MY_WINNER = one, MY_LOSER = two)
+
+# how to compute when both candidates are same party? Well if both candidates are democrat,
+# wasted votes for each candidate count toward democrats. which makes sense since that distict must be very democratic
+
+ab604_district_counts <- ab604_district_counts |>
+  mutate(
+    DEM_WASTED = case_when(
+        SAME_DEM == 1 ~ ((MY_WINNER - (floor(TOTAL_VOTES/2) + 1)) + MY_LOSER),
+        MY_WINNER == CNGDEM01 ~ (MY_WINNER - (floor(TOTAL_VOTES/2) + 1)),
+        MY_LOSER == CNGDEM01 ~ MY_LOSER,
+        .default = 0
+      ),
+    REP_WASTED = case_when(
+      SAME_REP == 1 ~ ((MY_WINNER - (floor(TOTAL_VOTES/2) + 1)) + MY_LOSER),
+      MY_WINNER == CNGREP01 ~ (MY_WINNER - (floor(TOTAL_VOTES/2) + 1)),
+      MY_LOSER == CNGREP01 ~ MY_LOSER,
+      .default = 0
+    )
+  )
+
+# compute efficiency score
+ab604_district_counts |>
+  summarize(
+    efficiency_score = (sum(REP_WASTED) - sum(DEM_WASTED)) / sum(TOTAL_VOTES)
+  )
+
+ab604_district_counts |>
+  pivot_longer(
+    cols = c("DEM_WASTED", "REP_WASTED"),
+    names_to = "PARTY",
+    values_to = "WASTED_VOTES"
+  ) |>
+  ggplot(
+    mapping = aes(
+      x = WASTED_VOTES,
+      fill = PARTY
+    )
+  ) +
+  scale_fill_manual(
+    values = c("DEM_WASTED" = "blue", "REP_WASTED" = "red")
+  ) +
+  geom_density(alpha = 0.4)
 ```
 
 ```{r}
