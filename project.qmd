@@ -134,6 +134,11 @@ sov_ge24_srprec_cleaned <- sov_ge24_srprec_cleaned |>
 ```
 
 ```{r}
+# write cleaned data to csv
+write_csv(sov_ge24_srprec_cleaned, "data/clean/g24-clean.csv")
+```
+
+```{r}
 #| label: part-3
 #| include: false
 
